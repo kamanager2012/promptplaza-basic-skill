@@ -1,18 +1,46 @@
 # PromptPlaza Skill
 
-把你的想法、已有提示词和授权参考，整理成完整的图片或视频提示词，继续做多案例二创、系列设计、逐问补全和指定镜头修订。搜索用于寻找参考，二创是核心。
+**搜索图片和视频参考，比较原文，写出可继续修改的完整提示词。** 你可以从一句想法开始，也可以组合已获授权的参考，保留满意的部分，只修改指定的镜头或元素。
 
-开源客户端 **0.2.0-beta.4**；核心二创算法在 PromptPlaza 私有服务运行。无需 npm 依赖，需要 Node.js22+。
+[官网](https://www.promptplaza.cn/) · [下载本版源码 ZIP](https://github.com/kamanager2012/promptplaza-basic-skill/archive/refs/heads/release/0.2.0-beta.34.zip) · [使用指南](https://github.com/kamanager2012/promptplaza-basic-skill/blob/main/docs/usage.md) · [兼容与验证范围](https://github.com/kamanager2012/promptplaza-basic-skill/blob/main/docs/compatibility.md)
 
-## 安装与登录
+**0.2.0-beta.34** 新增本地筛选与同作者原文对照。比如你可以说「从刚才的结果中找 15 秒以内的竖屏视频，优先选不同作者，说明哪些条件无法确认」。复核不重复扣次，也不会下载视频。
 
-需要 Node.js 22+。本版 beta.4 的安装命令固定到版本 tag；旧版 beta.3 / beta.2 / beta.1 的 tag 和 ZIP 保留。升级请安装到新目录，确认成功后再替换旧安装。
+## 你可以用它做什么
+
+| 需求 | 交付 |
+| --- | --- |
+| 从一句想法开始 | 完整图片或视频 Prompt，而不是只给关键词 |
+| 找不同方向的作品 | 在同一页优先比较不同作者，保留原始序号和来源 |
+| 核对硬条件 | 在当前页按实际秒数、画幅、X 原帖日期等区分符合、冲突和缺失 |
+| 研究同一作者 | 按原文摘要去重，核查关键词句出现在哪些不同文本中，并保留每条作品来源 |
+| 找参考再创作 | 搜索案例、读取获准原文、组合可用参考 |
+| 保留风格，替换主体或场景 | 明确保留、替换及融合的内容 |
+| 设计一组作品 | 角色、商品或场景系列提示词 |
+| 修改已有视频方案 | 只修改授权镜头、动作、机位或音频 |
+| 需求还不完整 | 逐问确认，保留已确认答案 |
+
+同页对照使用本次搜索已有的公开字段，不额外搜索、读取原文或下载视频。旧服务没有原帖日期时标为未知。对照结果只能说明记录中的差异，不能据此认定画面一致或模型已复现。
+
+已有结果可用 `review matches` 反复调整筛选条件。需要研究具体手法时，让 Agent 取回选定作品的获准原文，再用 `review sources` 核对。两项复核都在本地执行，不消耗搜索和创作额度。
+
+示例（原创测试需求，未生成媒体）
+
+- “给一款无品牌陶瓷杯设计三张产品图，保持杯型一致，分别采用清晨窗光、深色棚拍和浅色背景。”
+- “搜索两条适合做静物广告的图片案例。只使用我确认的参考，保留布光结构，将主体换成陶瓷杯，输出完整 Prompt。”
+- “写一条 15 秒咖啡店广告的四镜头提示词。随后只修改第二镜头的机位，其他镜头和时长保持不变。”
+
+不必每次搜索。有自己的想法或原稿时可以直接创作；仅检索时不会自动发起二创。新写或改写的稿件标记 `DRAFT_NOT_RUN`（标记在正文外）：这是文字交付，不是已生成或已验证的图片、视频。
+
+## 快速安装
+
+需要 Node.js 22+ 和支持 Skill 的宿主。不需要 npm 安装或模型 SDK。以下命令使用 beta.34 发行分支。旧版用户先保留原目录，在新目录验证新版后切换。
 
 Linux / macOS（macOS 原生验收尚未完成）：
 
 ```bash
 skill_path="$HOME/.agents/skills/promptplaza-basic"
-git clone --branch v0.2.0-beta.4 --depth 1 https://github.com/kamanager2012/promptplaza-basic-skill.git "$skill_path"
+git clone --branch release/0.2.0-beta.34 --depth 1 https://github.com/kamanager2012/promptplaza-basic-skill.git "$skill_path"
 node "$skill_path/scripts/plaza-basic.mjs" help
 node "$skill_path/scripts/plaza-basic.mjs" login
 ```
@@ -21,50 +49,35 @@ Windows PowerShell：
 
 ```powershell
 $skillPath = Join-Path $env:USERPROFILE '.agents\skills\promptplaza-basic'
-git clone --branch v0.2.0-beta.4 --depth 1 https://github.com/kamanager2012/promptplaza-basic-skill.git $skillPath
+git clone --branch release/0.2.0-beta.34 --depth 1 https://github.com/kamanager2012/promptplaza-basic-skill.git $skillPath
 node "$skillPath\scripts\plaza-basic.mjs" help
 node "$skillPath\scripts\plaza-basic.mjs" login
 ```
 
-若目录已存在，先保留本地改动，再按宿主的升级方式操作；不要覆盖安装。最后一条请在自己的终端执行。使用网站账号，密码输入隐藏，只发送到官方登录接口，不保存。不要把密码或会话发给聊天助手。会话位于 `~/.local/state/promptplaza/session.json`：Linux/macOS 使用目录0700、文件0600；原生 Windows 使用系统自带 Windows PowerShell 的 DPAPI CurrentUser 加密后保存，无法加密就拒绝保存，不回退到明文。登录可能轮换网站会话，浏览器需要时重新登录。首次注册请使用网站正常入口。
+使用源码 ZIP 时，解压后将含有 `SKILL.md` 的目录命名为 `promptplaza-basic`，放到宿主支持的安装位置。用 `help` 确认同时出现 `review matches` 和 `review sources`。如需回退，可切回保留的旧目录或安装 [beta.4](https://github.com/kamanager2012/promptplaza-basic-skill/tree/v0.2.0-beta.4)。请勿删除会话或覆盖已有工作。
 
-将 `SKILL.md` 所在目录安装到宿主支持的 Skill 目录；见[使用指南](https://github.com/kamanager2012/promptplaza-basic-skill/blob/main/docs/usage.md)。也可下载 GitHub Release 的九文件 ZIP。旧版 [beta.8](https://github.com/kamanager2012/promptplaza-basic-skill/releases/tag/v0.1.0-beta.8) 保留，仅有原搜索、原文、下载命令。
+请在自己的交互终端登录网站账号，勿把密码、令牌或验证码发到聊天。登录可能轮换网站会话。打开 Agent 后显式调用 `promptplaza-basic`（宿主支持时可用 `$promptplaza-basic`），输入上面的任一需求。具体宿主自然触发与兼容性尚需实测。
 
-## 功能
+## 搜索、创作与额度
 
-| 能力 | 操作 |
-| --- | --- |
-| 图片提示词、商品/角色系列、海报 | `creative compile` |
-| 视频完整稿、镜头时间与保持条件 | `creative compile`，视频 pack |
-| 多来源二创、保持/替换/融合 | `creative remix` |
-| 指定镜头修改，保留其余内容 | `creative revise` / `remix-revise` |
-| 逐问确认，保留已确认内容 | 三个 `interview-*` 操作 |
-| 当前允许提供的本站二创方向 | `creative case-ideas` |
-| 原创配方与变化路线 | `recipe-catalog` / `recipe-compile` |
-| 案例搜索、原文校验、保存文本 | `search` / `get` / `download` |
-| 额度、预占、请求恢复 | `usage` / `status` |
+`search --sort relevance` 需要服务端明确声明支持。普通搜索命令保持原样。新版只读作品元数据，选定作品后再读取提示词原文。服务未开通时会停止，不自动改用其他查询。翻页时保留 `--sort relevance`、原请求 ID 和返回的游标。
 
-交付是文字草稿，不生成图片或视频，也不证明效果已复现。`capabilities` 返回服务的实际能力；失败不会伪装成已完成。`SKILL.md` 包含输入协议，宿主把自然语言整理为请求。
-
-## 额度与恢复
-
-免费首发：**每账号每天创作10次、搜索50次**，上海时间零点重置。免费和会员功能相同；会员额度预留，当前不收费、不出售。网页匿名浏览保持原样。
-
-成功编译、修订、二创或配方编译计一次创作。逐问步骤、方向读取、配方目录、额度/状态查询不扣创作次数。新的有效搜索计一次，空结果也计次。提交前必须显式提供并保留 `--request-id`；重试原命令和翻页沿用原键，不自动生成新的扣次键。每次搜索最多5页，每页最多20条，1小时内通过返回游标翻页，不重复扣搜索次数。切换条件是新搜索。
-
-确定失败释放预占；PENDING/UNKNOWN 保留原键与输入，先查状态，不自动重派、不自行换键。若运营完成中断恢复，状态会明确标记预占已释放；原键仍为失败，只有用户明确选择后才新建任务。
+当前免费发布政策：每天每账号 **10 次创作、50 次搜索**，上海时间零点恢复。会员功能规划与免费相同，仅额度不同；会员目前未出售。网站匿名浏览不受影响。Skill 当前已发布的计量搜索与远程创作使用网站账号。
 
 ```bash
 node scripts/plaza-basic.mjs capabilities
 node scripts/plaza-basic.mjs usage
 node scripts/plaza-basic.mjs search "product poster" --kind image --limit 3 --request-id search-product-00000001
-node scripts/plaza-basic.mjs search --cursor RETURNED_CURSOR --request-id search-product-00000001
 node scripts/plaza-basic.mjs get RETURNED_CASE_ID
-node scripts/plaza-basic.mjs creative compile --input - --request-id task-user-draft-0001 < /private/input.json
 node scripts/plaza-basic.mjs status task-user-draft-0001
-node scripts/plaza-basic.mjs logout
 ```
 
-`download CASE_ID --output /absolute/private/new-file.txt` 只写新文件，拒绝覆盖和写入当前项目/Skill。POSIX 新文件权限0600；Windows 文件继承父目录 ACL，请选择自己的私有目录。原文必须来自当前公开复制接口，通过 UTF-8字节数与SHA-256校验；节选、翻译和标签不会冒充原文。`NOASSERTION` 表示许可未确认，收录、复制、转载、商用需要分别判断。
+成功编译、修订、二创或配方编译计一次创作；逐问步骤、方向读取、配方目录、额度和状态查询不扣创作次数。新有效搜索计一次，空结果也计次；同一查询用原请求键及返回游标翻页，最多5页/1小时，不重复扣次。提交前保留请求 ID 和输入，PENDING/UNKNOWN 先查原键，不自动重派或换键。宿主及媒体服务的费用另计。
 
-软件采用 [Apache-2.0](LICENSE)，署名见 [NOTICE](NOTICE)，内容边界见 [THIRD-PARTY.md](THIRD-PARTY.md)。私有核心、来源提示词、媒体和密钥不在开源包中。
+## 隐私与开源边界
+
+客户端 Apache-2.0 开源；核心算法在 PromptPlaza 私有服务执行，不随安装包分发。不会自动上传文件，不包含案例原文库、媒体、模型或密钥。检索原文遵守当前复制权限；完整性校验不代表再发布权或商用授权。下载只写入明确指定、尚不存在的私有文件，不覆盖。
+
+远程操作以 `capabilities` 返回值为准。游客计量会话、云端工作区与新版 Windows 记录存储暂未启用。详细协议见 [SKILL.md](SKILL.md)。
+
+许可证见 [LICENSE](LICENSE)、[NOTICE](NOTICE) 与 [THIRD-PARTY.md](THIRD-PARTY.md)。报告问题请通过[公开仓库](https://github.com/kamanager2012/promptplaza-basic-skill)，安全问题请使用仓库的私密报告方式。

@@ -95,11 +95,18 @@ test('private usage and receipt reads require existing session before fetching',
 });
 test('usage rejects inconsistent counts and wrong contracts', async()=>{
   for(const body of [{...usageBody(),timezone:'UTC'},{...usageBody(),tier:'administrator'},
-    {...usageBody(),buckets:{...usageBody().buckets,creative:{limit:2,used:3,reserved:0,remaining:0}}},
-    {...usageBody(),buckets:{...usageBody().buckets,creative:{limit:2,used:2,reserved:1,remaining:0}}},
+    {...usageBody(),buckets:{...usageBody().buckets,creative:{limit:2,used:3,reserved:0,remaining:1}}},
+    {...usageBody(),buckets:{...usageBody().buckets,creative:{limit:2,used:2,reserved:1,remaining:-1}}},
     {...usageBody(),buckets:{...usageBody().buckets,creative:{limit:2,used:0,reserved:1,remaining:2}}}]){
     await assert.rejects(execute(['usage'],{env:{PROMPTPLAZA_TOKEN:'synthetic-session'},fetchImpl:fake(body).call}),error=>error.code==='API_SKILL_CONTRACT_INVALID');
   }
+});
+test('usage accepts a downgraded account without hiding consumed or reserved quota',async()=>{
+  const body=usageBody();
+  body.buckets.search={limit:50,used:51,reserved:0,remaining:0};
+  body.buckets.creative={limit:10,used:10,reserved:1,remaining:0};
+  const value=await execute(['usage'],{env:{PROMPTPLAZA_TOKEN:'synthetic-session'},fetchImpl:fake(body).call});
+  assert.deepEqual(value.buckets,body.buckets);
 });
 test('metered searches need a stable ID before dispatch and bind the returned receipt',async()=>{
   const env={PROMPTPLAZA_TOKEN:'synthetic-session'};let calls=0;
@@ -198,6 +205,64 @@ test('search only exposes bounded metadata; a listing prompt cannot leak', async
   assert.equal(m.requests[0].method,'POST');
   assert.equal(m.requests[0].redirect, 'error');
 });
+test('relevance is explicit and an older host cannot trigger a new session or POST',async()=>{
+  const m=fake(capabilityBody({admission_configured:true}));
+  await assert.rejects(run(['search','tree','--camera','move'],m),{code:'SEARCH_FILTER_INVALID'});
+  await assert.rejects(run(['search','--sort','relevance','--kind','image'],m),{code:'SEARCH_QUERY_INVALID'});
+  await assert.rejects(run(['search','tree','--sort','date'],m),{code:'SEARCH_FILTER_INVALID'});
+  assert.equal(m.requests.length,0);
+  await assert.rejects(run(['search','tree','--sort','relevance'],m,{},{
+    ensureSession:async()=>assert.fail('session before capability')
+  }),{code:'SEARCH_RELEVANCE_UNAVAILABLE'});
+  assert.equal(m.requests.length,1);
+  assert.equal(m.requests[0].method,'GET');
+  assert.equal(m.requests[0].auth,undefined);
+});
+
+test('versioned search binds input, metadata, continuation and accounting to the acknowledged route',async()=>{
+  const contract='promptplaza-search-v2',args=['search','--sort','relevance'];
+  const calls=[],id='search-request-00000001';
+  const result={ok:true,schema:'promptplaza-skill-search-v2',search_contract:contract,
+    ranking:'relevance',execution:'NOT_RUN',match_evidence:'catalog_text_and_classification',request_id:id,
+    search_charge:'ONE_PER_NEW_REQUEST_ID',page_limit:5,limit:1,offset:0,page:0,total:2,
+    cursor_expires_at:'2026-12-12T14:00:00.000Z',next_cursor:'opaque.signed',
+    items:[{id:'work-1',canonical_path:'/case/work-1',kind:'video',camera:'move',prompt:'PRIVATE',preview_url:'PRIVATE'}]};
+  const api=patch=>({call:async(url,init)=>{
+    if(url.endsWith('/capabilities'))return Response.json(capabilityBody({admission_configured:true,search_contract:contract}));
+    assert(url.endsWith('/v1/skill/search'));
+    calls.push({body:JSON.parse(init.body),key:init.headers['Idempotency-Key']});
+    return Response.json({...result,...patch});
+  }});
+  const query=[...args,'城市环绕运镜','--limit','1','--kind','video','--use-case','ad','--camera','move'];
+  const page=await run(query,api({}));
+  assert.deepEqual(calls[0],{key:id,body:{q:'城市环绕运镜',kind:'video',limit:1,camera:'move',use_case:'ad',sort:'relevance',search_contract:contract}});
+  assert.equal(page.schema,'promptplaza-basic-search-v2');
+  assert.equal(page.items[0].camera,'move');
+  assert.deepEqual(page.page_guide.unconfirmed_creator_ranks,[1]);
+  assert.equal(page.items[0].source_post_date,null);
+  assert.doesNotMatch(JSON.stringify(page),/PRIVATE/);
+  const next=[...args,'--cursor',page.next_cursor];
+  const continuation={page:1,offset:1,search_charge:'NONE',next_cursor:null};
+  assert.equal((await run(next,api(continuation))).search_charge,'NONE');
+  assert.deepEqual(calls[1],{body:{cursor:'opaque.signed'},key:undefined});
+  await assert.rejects(run(next,api({...continuation,search_charge:'ONE_PER_NEW_REQUEST_ID'})),{code:'API_SEARCH_CONTRACT_INVALID'});
+  const filtered=await run([...args,'--subject','product','--limit','1'],api({ranking:'quality-without-text'}));
+  assert.equal(filtered.ranking,'quality-without-text');
+  assert(!Object.hasOwn(calls.at(-1).body,'q'));
+  const timed=[...query,'--duration','16-30'];
+  const video={...result.items[0],duration_s:15.104,search_tags:{duration:['16-30']}};
+  assert.equal((await run(timed,api({items:[video]}))).items[0].duration_s,15.104);
+  await assert.rejects(run(timed,api({items:[{...video,duration_s:31}]})),{code:'API_SEARCH_CONTRACT_INVALID'});
+  await assert.rejects(run(timed,api({})),{code:'API_SEARCH_CONTRACT_INVALID'});
+  for(const patch of [{schema:'promptplaza-skill-search-v1'},{search_contract:null},{execution:'GENERATED'},
+    {offset:1},{request_id:'other-search-id-001'},{ranking:'quality-without-text'},{next_cursor:null},
+    {items:[{...result.items[0],kind:'image'}]},{items:[{...result.items[0],canonical_path:'/case/wrong'}]}]){
+    const before=calls.length;
+    await assert.rejects(run(query,api(patch)),{code:'API_SEARCH_CONTRACT_INVALID'});
+    assert.equal(calls.length,before+1);
+  }
+});
+
 test('search validates limits and filters before HTTP', async () => {
   const m = fake({ items: [] });
   await assert.rejects(run(['search', 'flower', '--limit', '21'], m), { code: 'INVALID_INTEGER' });
@@ -235,6 +300,33 @@ test('missing or malformed metadata stays unknown and is never reconstructed fro
   assert.equal(out.items[6].search_tags.duration.length,8);
   assert.equal(out.items[6].model_evidence_scope,'verified');
   assert.equal(out.items[6].model_execution_verified_by_skill,false);
+});
+test('page guide retains rank, contrasts one creator and makes no extra calls',async()=>{
+  const row=(id,author,aspect,day)=>({id:'x-'+id,kind:'video',author_handle:author,model:'cam',
+    aspect,source_post_date:day,source_url:'https://x.com/'+author.replace(/^@/,'')+'/status/'+id});
+  const first=row(1,'@alpha','16:9','2026-11-01');
+  const rows=[first,row(2,'ALPHA','9:16','2026-11-02'),row(3,'beta','4:3','2026-02-29'),
+    {...first,id:'x-4'},row(5,'gamma','16:9',null),row(6,'delta','1:1',null),first];
+  const api=fake({items:rows});
+  const out=await run(['search','ad','--kind','video'],api);
+  assert.equal(api.requests.length,1);
+  assert.deepEqual(out.items.map(x=>x.case_id),rows.map(x=>x.id));
+  assert.equal(out.items[0].source_post_date,'2026-11-01');
+  assert.equal(out.items[2].source_post_date,null);
+  assert.equal(out.items[3].source_post_date,null);
+  assert.deepEqual(out.page_guide,{scope:'page_metadata_only',distinct_creator_ranks:[1,3,5],
+    same_creator:[{ranks:[1,2],shared:['kind','model'],different:['aspect','source_post_date'],incomplete:['duration_s']}],
+    unconfirmed_creator_ranks:[4]});
+});
+test('old replies, absent and conflicting handles never imply an identified group or post date',async()=>{
+  const items=['A','B',null,'A'].map((author_handle,i)=>({id:'x-'+i,kind:'image',author_handle,
+    source_url:'https://x.com/a/status/'+i,harvested_at:'2026-12-12'}));
+  const out=await run(['search','cup'],fake({items}));
+  assert.deepEqual(out.page_guide.unconfirmed_creator_ranks,[2,3]);
+  assert.deepEqual(out.page_guide.same_creator[0].incomplete,['model','aspect','source_post_date']);
+  assert.deepEqual(out.page_guide.same_creator[0].ranks,[1,4]);
+  assert(out.items.every(row=>row.source_post_date===null));
+  assert.deepEqual((await run(['search','cup'],fake({items:[]}))).page_guide.same_creator,[]);
 });
 test('author-only search can follow an actual handle without another topic or extra requests', async () => {
   const m=fake({items:[]});
@@ -584,7 +676,7 @@ test('using an absolute installed CLI cannot write original text into the Skill 
 
 test('Agent-only rewrite instructions never become a hidden CLI command', async () => {
   const pkg = JSON.parse(await readFile(new URL('../SKILL-MANIFEST.json', import.meta.url), 'utf8'));
-  assert.deepEqual(pkg.allowed_commands, ['search', 'get', 'download', 'capabilities', 'creative', 'usage', 'status', 'login', 'logout']);
+  assert.deepEqual(pkg.allowed_commands, ['search', 'get', 'download', 'capabilities', 'creative', 'usage', 'status', 'login', 'logout', 'cloud', 'review']);
   assert.deepEqual(pkg.agent_only_capabilities, ['single_case_simple_rewrite', 'guided_progressive_questions']);
   assert.equal(pkg.model_execution_by_package, false);
   const mock = fake(caseBody());
@@ -602,7 +694,7 @@ test('source projection stays literal even when host may author a separate draft
 test('host GrillMe guidance stays available without shipping the private interview engine', async () => {
   const pkg = JSON.parse(await readFile(new URL('../SKILL-MANIFEST.json', import.meta.url), 'utf8'));
   assert.equal(pkg.private_interview_engine_included, false);
-  assert.deepEqual(pkg.allowed_commands, ['search', 'get', 'download', 'capabilities', 'creative', 'usage', 'status', 'login', 'logout']);
+  assert.deepEqual(pkg.allowed_commands, ['search', 'get', 'download', 'capabilities', 'creative', 'usage', 'status', 'login', 'logout', 'cloud', 'review']);
   const mock = fake(caseBody());
   await assert.rejects(run(['grillme', 'case-1'], mock), { code: 'UNKNOWN_COMMAND' });
   assert.equal(mock.requests.length, 0);
@@ -621,27 +713,43 @@ function creativeFixture(operation='compile'){
     '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}':JSON.stringify(v);
   const spec={schema:'plaza-creative-pack-1',pack:'product-series',mode:'free',references:[],
     preserve:{subject:'Blue cup'},replace:{background:'Paper hills'},adapt:{lighting:'Soft light'},dependencies:[],
-    deliverables:[{id:'draft-1'}]};
+    deliverables:[{id:'draft-1',aspect:'1:1',direction:'Complete cup view',text:{mode:'none'}}]};
   const prompt='Complete synthetic blue cup prompt.';
   const artifact={id:'draft-1',aspect:'1:1',prompt,model_prompt:prompt,prompt_sha256:hash(prompt),
     model_prompt_sha256:hash(prompt),model_prompt_status:'DRAFT_REQUIRES_REAL_MEDIA_REVIEW'};
   const pack={schema:'plaza-prompt-package-1',state:'COMPILED_NOT_RUN',pack:spec.pack,mode:spec.mode,
-    references:[],source:null,artifacts:[artifact],checks:{structure:'PASS',visual:'NOT_RUN'}};
+    references:[],source:null,sharing:'NOT_LICENSE_VERIFIED',artifacts:[artifact],
+    checks:{structure:'PASS',semantics:'UNREVIEWED',visual:'NOT_RUN',model_capabilities:'NOT_CHECKED'},
+    handoff:['Attach the declared references through a verified host/provider schema; this compiler never uploads them.',
+      'Review natural-language conflicts and exact text before any authorized run.',
+      'Do not treat structural checks, source labels or hashes as proof of rights, visual quality or model execution.']};
   if(operation==='compile')return {input:spec,result:pack};
   if(operation==='revise'){
+    spec.pack=pack.pack='short-film';spec.duration_seconds=2;
     spec.shots=['shot-1','shot-2'].map((id,i)=>({id,start:i,end:i+1,references:[],
       action:'Cup stays still.',camera:'Wide view.',audio:'Room tone.'}));
-    artifact.shots=spec.shots.map(s=>({...artifact,id:s.id,planned_start:s.start,planned_end:s.end,reference_ids:[]}));
+    artifact.shots=spec.shots.map(s=>({id:s.id,planned_start:s.start,planned_end:s.end,reference_ids:[],
+      prompt,model_prompt:prompt,prompt_sha256:hash(prompt),model_prompt_sha256:hash(prompt)}));
     const updated=structuredClone(spec);updated.shots[0].camera='Close view.';
     return {input:{spec,change:{shot_id:'shot-1',changes:{camera:'Close view.'}}},
       result:{spec:updated,package:pack,changed_shots:['shot-1']}};
   }
   if(operation.startsWith('remix')){
     const plan={schema:'plaza-remix-plan-1',state:'DRAFT_NOT_RUN',spec,spec_sha256:hash(canonical(spec)),
-      source_trace:[{field:'background',source_id:'source-1',selected:true}],revisions:[],
-      source_count:1,declared_parent_count:1,sharing:'RIGHTS_NOT_VERIFIED',resolutions:{},
-      checks:{rights:'NOT_AUTHENTICATED',original_compiler:'NOT_RUN',generation:'NOT_RUN'}};
-    if(operation==='remix')return {input:{spec},result:{plan,package:pack}};
+      source_trace:[{selection_id:'sel-1',field:'background',source_id:'source-1',origin:'synthetic',
+        parent_id:'source-1',version:null,source_prompt_sha256:hash('🌿 Paper hills.'),
+        evidence:{kind:'EXACT_SPAN_FOUND',start:2,end:13},selected:true}],revisions:[],
+      source_count:1,contributing_source_count:1,declared_parent_count:1,parent_identity_authenticity:'READER_METADATA_NOT_AUDITED',
+      sharing:'RIGHTS_NOT_VERIFIED',resolutions:{},
+      checks:{source_span:'CHECKED_WHERE_PRESENT',rights:'NOT_AUTHENTICATED',visual_source:'NOT_INSPECTED_BY_PROGRAM',
+        semantic_coherence:'AGENT_REVIEW_REQUIRED',original_compiler:'NOT_RUN',generation:'NOT_RUN'}};
+    if(operation==='remix'){
+      const base=structuredClone(spec);base.replace={};
+      return {input:{schema:'plaza-remix-input-1',spec:base,
+        sources:[{id:'source-1',origin:'synthetic',access:'authorized',prompt:'🌿 Paper hills.'}],
+        selections:[{id:'sel-1',source_id:'source-1',field:'background',target:'replace',value:'Paper hills',
+          basis:{kind:'prompt-span',text:'Paper hills'}}],resolutions:{}},result:{plan,package:pack}};
+    }
     const updated=structuredClone(plan);updated.spec.replace.background='Paper meadow';
     updated.spec_sha256=hash(canonical(updated.spec));updated.state='REVISED_NOT_RUN';
     updated.source_trace[0].revision_status='USER_EDITED_AFTER_SOURCE_SELECTION';
@@ -649,12 +757,24 @@ function creativeFixture(operation='compile'){
     return {input:{plan,change:{expected_spec_sha256:plan.spec_sha256,replace:{background:'Paper meadow'}}},
       result:{plan:updated,package:pack}};
   }
-  const brief={schema:'plaza-creative-brief-v1',revision:0,track:'video',mode:'guided-create',task:{},search:{},case:{},history:[]};
+  const task={goal:'Cup clip',subject:'Blue cup',operation:'t2v'};
+  const brief={schema:'plaza-creative-brief-v1',revision:0,track:'video',mode:'guided-create',task,
+    search:{status:'skipped',case_ids:[],evidence:'CALLER_REPORTED_NOT_AUDITED'},
+    case:{id:null,status:'unread',declared_original_available:false,media_observed:false,evidence:'CALLER_REPORTED_NOT_AUDITED'},history:[]};
   const next={schema:'plaza-interview-next-v1',state:'ASK_ONE',revision:0,track:'video',mode:'guided-create',
     expected_digest:hash(canonical(brief)),questions_asked:0,question_budget:3,generation_calls:0,media_fetches:0,
-    question_id:'motion',question:'What should move?',recommended_answer:'Keep the cup fixed.'};
+    question_id:'motion',question:'What should move?',recommended_answer:'一个清晰的动作：起点 → 变化 → 终点'};
   if(operation==='interview-next')return {input:{brief},result:next};
-  if(operation.startsWith('interview-'))return {input:{},result:{brief,next}};
+  if(operation==='interview-new')return {input:{track:brief.track,mode:brief.mode,task:structuredClone(task),search_skipped:true},result:{brief,next}};
+  if(operation==='interview-answer'){
+    const event={schema:'plaza-creative-interview-event-v1',type:'answer',expected_digest:next.expected_digest,question_id:'motion',answer:'Light moves.'};
+    const updated=structuredClone(brief);updated.revision=1;updated.task.motion=event.answer;
+    updated.history.push({question_id:'motion',answer:event.answer,revision:1});
+    const ready={schema:next.schema,state:'READY_TO_AUTHOR',revision:1,track:brief.track,mode:brief.mode,
+      expected_digest:hash(canonical(updated)),questions_asked:1,question_budget:3,generation_calls:0,media_fetches:0,
+      source_case_id:null,case_candidates:[],source_prompt_authenticated:false,source_rights_authenticated:false,requires_actual_media_review:true};
+    return {input:{brief,event},result:{brief:updated,next:ready}};
+  }
   if(operation==='case-ideas')return {input:{case_id:'case-1'},result:{schema:'plaza-authored-ideas-v1',case_id:'case-1',
     available:false,revision:null,authorship:'PLAZA_AUTHORED_DERIVATIVE',original_prompt:false,ideas:[],execution:'NOT_RUN'}};
   if(operation==='recipe-catalog')return {input:{},result:{schema:'plaza-recipe-catalog-v1',recipes:[],execution:'NOT_RUN'}};
@@ -962,4 +1082,213 @@ test('backend auth/admission timeouts and input JSON codes retain typed safe gui
     });
     assert.equal(m.requests.length,1);
   }
+});
+
+
+test('initial remix accepts exact request-bound plan and rejects internally rehashed drift',async()=>{
+  await revisionClient('remix',creativeFixture('remix'));
+  for(const mutate of [
+    p=>p.spec.preserve.subject='Red ball',
+    p=>p.spec.adapt.lighting='Harsh light',
+    p=>p.spec.replace.background='Different hills',
+    p=>p.spec.replace.extra='Extra field',
+    p=>p.source_trace[0].source_id='wrong-source',
+    p=>p.source_trace[0].evidence.start=3,
+    p=>p.source_trace[0].source_prompt_sha256='0'.repeat(64),
+    p=>p.source_trace[0].selected=false,
+    p=>p.source_trace=[],
+    p=>p.contributing_source_count=9,
+    p=>p.declared_parent_count=9,
+    p=>p.sharing='PUBLIC_AUTHORIZED',
+    p=>p.checks.rights='AUTHENTICATED',
+    p=>p.revisions=[{}]
+  ]){
+    const f=creativeFixture('remix');mutate(f.result.plan);
+    f.result.plan.spec_sha256=revisionDigest(f.result.plan.spec);
+    await assert.rejects(revisionClient('remix',f),{code:'API_SKILL_CONTRACT_INVALID'});
+  }
+  const forged=creativeFixture('remix');forged.input.selections[0].basis.text='Missing span';
+  await assert.rejects(revisionClient('remix',forged),{code:'API_SKILL_CONTRACT_INVALID'});
+  const locked=creativeFixture('remix');locked.input.selections[0].field='subject';
+  await assert.rejects(revisionClient('remix',locked),{code:'API_SKILL_CONTRACT_INVALID'});
+});
+
+
+test('interview response rejects rehashed request and event drift',async()=>{
+  for(const operation of ['interview-new','interview-answer']){
+    await revisionClient(operation,creativeFixture(operation));
+    for(const mutate of [
+      b=>b.task.subject='Wrong product',b=>b.task.goal='Wrong task',
+      b=>b.case.media_observed=true,b=>b.search.status='unavailable',
+      b=>b.revision++,b=>b.history.push({question_id:'goal',answer:'invented',revision:1})
+    ]){
+      const f=creativeFixture(operation);mutate(f.result.brief);
+      f.result.next.expected_digest=revisionDigest(f.result.brief);f.result.next.revision=f.result.brief.revision;
+      await assert.rejects(revisionClient(operation,f),{code:'API_SKILL_CONTRACT_INVALID'});
+    }
+  }
+  const f=creativeFixture('interview-answer');f.result.brief.task.motion='Different movement';
+  f.result.next.expected_digest=revisionDigest(f.result.brief);
+  await assert.rejects(revisionClient('interview-answer',f),{code:'API_SKILL_CONTRACT_INVALID'});
+  const stale=creativeFixture('interview-answer');stale.input.event.expected_digest='0'.repeat(64);
+  await assert.rejects(revisionClient('interview-answer',stale),{code:'API_SKILL_CONTRACT_INVALID'});
+  const next=creativeFixture('interview-next');next.result.question_id='camera';
+  await assert.rejects(revisionClient('interview-next',next),{code:'API_SKILL_CONTRACT_INVALID'});
+});
+
+
+function boundPackageFixture(){
+  const f=creativeFixture('revise'),spec=f.input.spec,updated=f.result.spec,p=f.result.package;
+  const refs=[{id:'ref-a',role:'identity',locator:'synthetic:cup',use:'Keep cup.',avoid:['logo']},
+    {id:'ref-b',role:'composition',locator:'synthetic:layout',use:'Keep framing.',avoid:[]}];
+  for(const sp of [spec,updated]){
+    sp.references=structuredClone(refs);sp.deliverables[0].aspect='8:10';
+    sp.shots[0].references=['ref-b','ref-a','ref-b'];
+  }
+  p.references=refs.map((r,i)=>({...r,slot:i+1,inspection:'NOT_INSPECTED',transport:'NOT_UPLOADED'}));
+  p.artifacts[0].aspect='4:5';p.artifacts[0].shots[0].reference_ids=['ref-a','ref-b'];
+  return f;
+}
+test('delivery package binds exact normalized ratio, reference metadata, order and execution flags',async()=>{
+  await revisionClient('revise',boundPackageFixture());
+  for(const mutate of [
+    p=>p.artifacts[0].aspect='16:9',p=>p.artifacts[0].aspect='8:10',
+    p=>p.references.reverse(),p=>p.references[0].locator='synthetic:wrong',p=>p.references[0].role='composition',
+    p=>p.references[0].use='Different reference',p=>p.references[0].avoid=[],p=>p.references[0].slot=2,
+    p=>p.artifacts[0].shots.reverse(),p=>p.artifacts[0].shots[0].reference_ids.reverse(),
+    p=>p.artifacts[0].shots[0].planned_end+=1,p=>p.checks.semantics='PASS',p=>p.checks.model_capabilities='VERIFIED',
+    p=>p.sharing='PUBLIC_AUTHORIZED',p=>p.artifacts[0].model_prompt_status='GENERATED',
+    p=>p.artifacts[0].prompt_sha256='0'.repeat(64),p=>p.media_generated=true,p=>p.handoff=['Already generated']
+  ]){
+    const f=boundPackageFixture();mutate(f.result.package);
+    await assert.rejects(revisionClient('revise',f),{code:'API_SKILL_CONTRACT_INVALID'});
+  }
+  const f=creativeFixture('compile');
+  f.input.deliverables.push({...f.input.deliverables[0],id:'second'});
+  f.result.artifacts.push({...f.result.artifacts[0],id:'second'});
+  await revisionClient('compile',f);
+  f.result.artifacts.reverse();
+  await assert.rejects(revisionClient('compile',f),{code:'API_SKILL_CONTRACT_INVALID'});
+});
+
+// The compiler caps authored spec fields by UTF-16 code units, not code points.
+test('revision and selected remix values match the compiler text boundary',async()=>{
+  for(const [value,accepted] of [['a'.repeat(8000),true],['a'.repeat(8001),false],['🌿'.repeat(4000),true],['🌿'.repeat(4001),false],['🌿'.repeat(3999)+'ab',true],['🌿'.repeat(3999)+'abc',false]]){
+    const revision=creativeFixture('revise');
+    revision.input.change.changes.camera=value;revision.result.spec.shots[0].camera=value;
+    const remix=creativeFixture('remix');
+    remix.input.selections[0].value=value;remix.result.plan.spec.replace.background=value;
+    remix.result.plan.spec_sha256=revisionDigest(remix.result.plan.spec);
+    const revisedRemix=creativeFixture('remix-revise');
+    revisedRemix.input.change.replace.background=value;
+    revisedRemix.result.plan.spec.replace.background=value;
+    revisedRemix.result.plan.spec_sha256=revisionDigest(revisedRemix.result.plan.spec);
+    revisedRemix.result.plan.revisions.at(-1).after=revisedRemix.result.plan.spec_sha256;
+    for(const [operation,fixture] of [['revise',revision],['remix',remix],['remix-revise',revisedRemix]]){
+      if(accepted)await revisionClient(operation,fixture);
+      else await assert.rejects(revisionClient(operation,fixture),{code:'API_SKILL_CONTRACT_INVALID'});
+    }
+  }
+});
+
+const reviewPage=(items,version=1)=>({schema:'promptplaza-basic-search-v'+version,items,total:700,
+  page_guide:{distinct_creator_ranks:[1,2,3]},next_cursor:'NEVER_ECHO'});
+const reviewItem=(n,patch={})=>({case_id:'x-'+n,kind:'video',model:'Model-A',author_handle:'@Tester',
+  source_url:'https://x.com/tester/status/'+n,aspect:'9:16',duration_s:15,source_post_date:'2024-02-29',...patch});
+const offline=(mode,args,body)=>execute(['review',mode,'--input','-',...args],{
+  input:typeof body==='string'?body:JSON.stringify(body),env:{PROMPTPLAZA_API_BASE:'disabled'},
+  fetchImpl:()=>assert.fail('network'),ensureSession:()=>assert.fail('session'),
+  sessionStore:{read(){assert.fail('storage');}}
+});
+const original=(n,raw,patch={})=>({schema:'promptplaza-basic-case-v1',case_id:'x-'+n,kind:'video',
+  source_url:'https://x.com/tester/status/'+n,source_endpoint_available:true,prompt_access:'full',
+  prompt_available:true,prompt_status:'full',prompt:raw,source_prompt_sha256:createHash('sha256').update(raw).digest('hex'),...patch});
+
+test('local matches retain original ranks and diversify only among qualifying results',async()=>{
+  const page=reviewPage([reviewItem(1,{duration_s:15.000001}),reviewItem(2,{aspect:'1080:1920'}),
+    reviewItem(3,{duration_s:null}),reviewItem(4),reviewItem(5,{author_handle:'Other',source_url:'https://x.com/other/status/5'})]);
+  const out=await offline('matches',['--aspect','9:16','--min-seconds','7','--max-seconds','15'],page);
+  assert.deepEqual(out.matched_ranks,[2,4,5]);
+  assert.deepEqual(out.distinct_matched_creator_ranks,[2,5]);
+  assert.deepEqual(out.conflict_ranks,[1]);
+  assert.deepEqual(out.unknown_ranks,[3]);
+  assert.deepEqual(out.rows[0].unmet,['max-seconds']);
+  assert.deepEqual(out.rows[2].missing,['min-seconds','max-seconds']);
+  assert.equal(out.scope,'supplied_page_only');
+  assert.equal(out.reported_total,700);
+  assert.doesNotMatch(JSON.stringify(out),/NEVER_ECHO/);
+  assert.equal(out.network_requests,0);
+});
+test('orientation is not an exact ratio and missing duration never proves a match',async()=>{
+  const page=reviewPage([reviewItem(1,{aspect:'135:76'}),reviewItem(2,{aspect:'1:1',kind:'image'}),
+    reviewItem(3,{aspect:'9:0',duration_s:'15'}),reviewItem(4,{aspect:'16:9',duration_s:14})],2);
+  assert.deepEqual((await offline('matches',['--orientation','landscape'],page)).matched_ranks,[1,4]);
+  const exact=await offline('matches',['--aspect','16:9','--max-seconds','15'],page);
+  assert.deepEqual(exact.matched_ranks,[4]);
+  assert.deepEqual(exact.unknown_ranks,[3]);
+  assert.deepEqual(exact.rows[1].unmet,['kind','aspect']);
+  assert.deepEqual(exact.rows[1].missing,['max-seconds']);
+  assert.deepEqual((await offline('matches',['--orientation','square'],page)).matched_ranks,[2]);
+});
+test('author and dates need a bound X post, actual calendar dates and known fields',async()=>{
+  const page=reviewPage([reviewItem(1),reviewItem(2,{source_url:'https://x.com/tester/status/1'}),
+    reviewItem(3,{model:null,source_post_date:'2025-02-29',uploaded_at:'2024-02-29'}),
+    reviewItem(4,{source_post_date:'2024-03-01'}),reviewItem(5,{author_handle:'OTHER'})]);
+  const out=await offline('matches',['--author','@TESTER','--model','model-a',
+    '--posted-from','2024-02-29','--posted-to','2024-02-29'],page);
+  assert.deepEqual(out.matched_ranks,[1]);
+  assert.deepEqual(out.conflict_ranks,[4]);
+  assert.deepEqual(out.unknown_ranks,[2,3,5]);
+  assert.deepEqual(out.rows[3].unmet,['posted-to']);
+  const generic=reviewPage([reviewItem(1,{author_handle:'i',source_url:'https://x.com/i/status/1'})]);
+  assert.deepEqual((await offline('matches',['--author','i'],generic)).unknown_ranks,[1]);
+});
+test('invalid or contradictory conditions and foreign or duplicate pages fail locally',async()=>{
+  for(const args of [[],['--max-seconds','0'],['--max-seconds','1e1'],['--min-seconds','4','--max-seconds','3'],
+    ['--kind','image','--max-seconds','10'],['--aspect','16:9','--orientation','portrait'],
+    ['--aspect','2:0'],['--author','@@x'],['--model','  '],['--posted-to','2026-02-30'],
+    ['--posted-from','2026-09-12','--posted-to','2026-09-11']])
+    await assert.rejects(offline('matches',args,reviewPage([])),{code:'REVIEW_CRITERIA_INVALID'});
+  for(const bad of ['not-json',{},reviewPage([reviewItem(1),reviewItem(1)]),reviewPage([null]),reviewPage([],3),
+    reviewPage(Array.from({length:21},(_,i)=>reviewItem(i)))])
+    await assert.rejects(offline('matches',['--kind','image'],bad),{code:'REVIEW_INPUT_INVALID'});
+  const none=await offline('matches',['--kind','image'],reviewPage([]));
+  assert.deepEqual(none.matched_ranks,[]);
+  assert.equal(none.page_size,0);
+});
+test('source review counts exact text once and preserves every contributing case and code-point offset',async()=>{
+  const a='📽️ 前景，缓慢推近。ONLY_SOURCE',b='静物，缓慢推近。';
+  const sources=[original(1,a),original(2,a),original(3,b)];
+  const out=await offline('sources',['--author','Tester'],{sources,terms:['缓慢推近','前景','短剧']});
+  assert.equal(out.same_source_handle,true);
+  assert.equal(out.distinct_text_count,2);
+  assert.deepEqual(out.text_groups[0].cases.map(c=>c.case_id),['x-1','x-2']);
+  assert.deepEqual(out.evidence.map(x=>x.distinct_text_count),[2,1,0]);
+  assert.deepEqual(out.evidence.map(x=>x.shared_across_distinct_texts),[true,false,false]);
+  for(const hit of out.evidence[0].hits)
+    assert.equal(Array.from([a,b][hit.text_group-1]).slice(hit.start,hit.end).join(''),'缓慢推近');
+  assert.equal(out.current_access_verified,false);
+  assert.equal(out.media_observed,false);
+  assert.doesNotMatch(JSON.stringify(out),/ONLY_SOURCE|缓慢推近|https:/);
+});
+test('one repeated prompt is one text and a different or unknown handle cannot enter an author study',async()=>{
+  const a=original(1,'A prompt'),b=original(2,'A prompt',{source_url:'https://x.com/different/status/2'});
+  const out=await offline('sources',[],{sources:[a,b],terms:['prompt','Prompt']});
+  assert.equal(out.same_source_handle,false);
+  assert.equal(out.distinct_text_count,1);
+  assert.equal(out.evidence[0].shared_across_distinct_texts,false);
+  assert.equal(out.evidence[1].distinct_text_count,0);
+  for(const source_url of [b.source_url,'https://x.com/tester/status/1',null,'https://x.com/i/web/status/2'])
+    await assert.rejects(offline('sources',['--author','tester'],{sources:[a,{...b,source_url}]}),{code:'REVIEW_AUTHOR_MISMATCH'});
+});
+test('denied, partial, altered, ambiguous and unbounded source inputs cannot supply evidence',async()=>{
+  const a=original(1,'A'),b=original(2,'B');
+  for(const patch of [{prompt:'changed'},{prompt_access:'unavailable'},{prompt_status:'excerpt'},
+    {copyable:false},{actions:{copy:false}},{prompt_blocked:true},{ok:false},
+    {source_endpoint_available:false},{prompt_available:false},{prompt:'\ud800'},{source_prompt_sha256:null}])
+    await assert.rejects(offline('sources',[],{sources:[a,{...b,...patch}]}),{code:'REVIEW_SOURCE_INVALID'});
+  for(const input of [{sources:[a]},{sources:[a,a]},{sources:[a,b],terms:['','x']},
+    {sources:[a,b],terms:['x','x']},{sources:[a,b],terms:['x'.repeat(121)]},
+    {sources:[a,b],submit:true},{sources:[a,b,a,b,a,b]}])
+    await assert.rejects(offline('sources',[],input),{code:'REVIEW_INPUT_INVALID'});
 });

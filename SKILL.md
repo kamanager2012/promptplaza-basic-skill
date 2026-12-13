@@ -1,6 +1,6 @@
 ---
 name: promptplaza-basic
-description: Create and remix image/video prompts from a brief or authorized references, including series, multi-case composition and targeted revisions through the private service when configured. Search PromptPlaza examples and originals when needed. Media generation is separate.
+description: Create and remix image/video prompts from a brief or authorized references, including series, multi-case composition and targeted revisions through the private service when configured. Search PromptPlaza, screen references by ratio, length or original date, compare one creator’s prompts and find alternate creators. Media generation is separate.
 ---
 
 # PromptPlaza
@@ -9,7 +9,7 @@ Turn the user's idea or references into a complete image/video Prompt, with
 clear preservation, changes and follow-up revisions. Creative adaptation is the
 core workflow; search supplies relevant references when the task needs them.
 
-This is unified client **0.2.0-beta.4**, retaining `promptplaza-basic`
+This is unified client **0.2.0-beta.34**, retaining `promptplaza-basic`
 for installation compatibility. Confirm availability through `capabilities`;
 help text alone is not live service evidence. Basic beta.8 remains a historical
 search/get/download release.
@@ -61,7 +61,9 @@ node scripts/plaza-basic.mjs status request-user-draft-0001
 node scripts/plaza-basic.mjs creative compile --input - --request-id task-user-draft-0001 < /private/input.json
 ```
 
-Ask the user to run `node /absolute/skill/scripts/plaza-basic.mjs login` in
+When the server advertises guest bootstrap support and admission readiness, the staged CLI can establish a protected guest session automatically for new metered work. Existing account credentials take precedence. A failed first dispatch can be recovered with the same locally persisted proof; never delete state or mint a replacement identity. Expired/retired credentials and owner-bound recovery must not create a new guest. If the server also advertises v2 recovery, the candidate preserves a separate local recovery proof and rotates expired access generations without changing guest identity. Never expose proofs in output or retry by minting a fresh guest. An explicitly confirmed human-terminal `login --transfer-guest yes` may carry settled daily guest usage to the chosen registered account only when the server advertises transfer support. Ordinary login never transfers assets or quota automatically. On an uncertain result, retain the guest proof and retry explicitly with the same registered account. Production guest support is not yet enabled.
+
+For registered access, ask the user to run `node /absolute/skill/scripts/plaza-basic.mjs login` in
 **their own interactive terminal**. Password entry is hidden; it is sent only to
 the official website login endpoint and never saved. The session is stored in
 `~/.local/state/promptplaza/session.json`. POSIX uses directory0700/file0600;
@@ -230,6 +232,13 @@ structural success alone cannot resolve a contradictory preserved description.
 
 ### Multi-case composition — `remix`
 
+For a conventional adaptation, identify the locked subject and what each source
+contributes. For a requested twist, name the expectation, observable turn and payoff.
+For 鬼畜, identify an actual repeatable beat and the variation or escalation.
+Do not assume every reference has one. Distinguish an original gag from a sourced
+meme. If the source lacks the beat, propose a clearly new idea or keep it straight.
+Keep the accepted timing, locks and other shots intact during a targeted revision.
+
 Input is `{schema:"plaza-remix-input-1", spec:<valid spec>, sources:[...],
 selections:[...], resolutions:{...}}`. Sources are limited to five; each is
 `{id, origin:"user"|"public"|"internal"|"synthetic", access:"authorized",
@@ -368,6 +377,51 @@ usually up to three. Use returned `case_url` for the official page and
 `source_url` for external attribution. Missing links stay unavailable; do not
 construct routes from IDs or replace the official page with an author link.
 
+### Choose references and check evidence locally
+
+Keep the returned page and its 1-based ranks. Map each displayed choice to a case ID.
+“第 2 条” is the second displayed choice. Clarify if multiple lists could apply.
+Both `review` modes take one JSON object (≤256 KiB) on stdin. Never ask users to
+write JSON. Pipe retained results privately, never put prompts in command arguments.
+These modes have no session, network, media, upload, generation or quota side effects.
+
+1. For hard conditions, pass the existing CLI search result unchanged to
+   `review matches --input - --orientation portrait --max-seconds 15`.
+   Combine any of `--kind`, `--author`, `--model` (catalog label only), exact
+   `--aspect W:H`, `--orientation portrait|landscape|square`, `--min-seconds`,
+   `--max-seconds`, `--posted-from` and `--posted-to` (YYYY-MM-DD, X post days).
+   Bounds are inclusive. Keep full precision. Never substitute upload time.
+2. Show matches first. Use `distinct_matched_creator_ranks` for variety or
+   intersect `page_guide.same_creator[].ranks` with `matched_ranks` for one creator.
+   Without constraints use `page_guide.distinct_creator_ranks` or the original order.
+   Name the unmet and unknown fields separately. A zero applies to this page only.
+   Do not pad, relax criteria or start another metered query without user intent.
+3. For method analysis, read only 2–5 selected authorized originals via `get`.
+   Pass `{"sources":[<complete get outputs>],"terms":["macro","close-up"]}` to
+   `review sources --input -`. Add `--author HANDLE` for a single-creator request.
+   Choose up to 24 literal phrases from the actual texts. Results use 1-based
+   term and text-group numbers, and zero-based half-open Unicode code-point spans.
+   Count repeated originals once while crediting every post. Hashes check local
+   consistency only. Never infer permission, current availability or visual success.
+4. Read each hit in context, including negations. Distinguish a repeated instruction,
+   a one-off variation, and an unknown. No literal hit does not rule out a synonym.
+   Cite the underlying cases. On request, turn only supported, authorized choices
+   into remix selections with exact prompt spans. Keep new suggestions separate.
+
+Use normal search by default. For explicit relevance ranking on a host advertising
+`search_contract=promptplaza-search-v2`, run
+`search "向日葵延时摄影" --sort relevance --kind video --request-id STABLE_SEARCH_ID`.
+Continue that search with `--sort relevance --cursor TOKEN --request-id ORIGINAL_SEARCH_ID`.
+Keep the cursor opaque. The client checks support before any search POST.
+On failure, preserve input and ID. Never resubmit as V1 automatically.
+
+Only in this mode, accept `--subject`, `--look`, `--environment`, `--camera`,
+`--movement`, `--action`, `--narrative`, `--tone`, `--purpose`, `--resolution`,
+`--ratio`, `--layout`, `--use-case`, `--theme`, `--tag`, `--content` and
+`--subclass` using known catalog IDs. With no search text, supply at least
+one filter beyond kind and report quality ordering. Keep requested edits
+out of source queries. Never infer visual confirmation from these fields.
+
 An original requires `prompt_status: full`, `prompt_available: true` and actual
 text from the current copy-authorized endpoint. Excerpts, translations, preview
 cards and missing text are never complete originals. The CLI checks original
@@ -410,3 +464,32 @@ Case copying, source republication and commercial use are separate permissions.
 No bulk harvesting, implicit asset fetch/upload, provider call, media generation
 or paid action is authorized by this Skill. A successful text task proves no media quality or model execution. Real host
 behavior and media quality require their own evidence.
+
+## Candidate cloud workspace (not enabled on production)
+Only when capabilities explicitly reports cloud_assets_supported=true, an already signed-in registered user may invoke `cloud OPERATION --input -`. Supply a compact JSON object on stdin, not a token, directory scan or background upload. For save/import, reference writes and deletion obtain explicit user confirmation of the selected content or object, stable request ID, target project and expected version/revision; never invent consent or retry with changed IDs. Guests keep assets locally; do not require registration to create or remix. Operations: asset.save/read/export/delete, catalog.list, references.write/read, collections.list, container.delete, sync.pull, refresh.page/finish, and local inventory. The inventory command takes {"limit":50}; it returns validated metadata only after the final watermark check, without persisting a cache or fetching prompt bodies. RESTART_REQUIRED means discard partial inventory; do not advance a cursor or auto-upload. No creative/search debit or generation. This is a staged contract, not public availability.
+
+Before save, `cloud recovery-card --input -` accepts the original save JSON offline; retain `result.card` explicitly. Later query it via `cloud asset.receipt --input -` with the original account. Never auto-retry or create on NOT_OBSERVED. No automatic disk persistence. Optional Linux/WSL journal (account scope + receipt capabilities required): with explicit user consent, `cloud journal.stage --input -` accepts {consent:"retain-save-request-locally-v1",input: original save object}, stores only locally and returns scope/request_id. `journal.send` accepts that handle plus consent:"submit-retained-save-v1" and claims one initial dispatch before sending; never repeat it after uncertainty. `journal.receipt` accepts the handle and only queries. `journal.read` requires consent:"read-retained-save-v1" plus handle; returns original text only on explicit user request. All commands use --input -, original account, compact JSON; no background upload. Linux private permissions, not encryption at rest. Native Windows unavailable; `journal.status` returns metadata only. `journal.forget` requires the handle plus consent:"forget-local-save-v1"; atomically redacts the local body, retains minimal receipt locator and non-reuse marker (possibly original input digest), and never deletes the cloud asset or cancels an in-flight save. The same key cannot be staged again. `journal.receipt` still works after redaction. Only the canonical intent record is redacted; old or crash-created temporary copies may remain until explicit aged cleanup. Recent copies are skipped. Not secure erasure. `cloud journal.list --input -` accepts {scope,after:null,limit:50}; returns metadata-only pages, including retired locators, with opaque next_after (null at end). Up to 100 items per page and at most 4096 directory entries scanned; limit exhaustion fails closed. Pagination is not a concurrent snapshot. `journal.usage` with {scope} returns counts, intent bytes and observed temporary bytes. New intent admission is serialized per scope; maximum 512 intent records (including retired markers), 16 MiB combined intent bytes. Existing recovery and retirement remain available at the limit. This is an intent admission budget, not a total disk cap. `journal.cleanup` and `cache.cleanup` accept {scope,consent:"remove-aged-local-temporary-files-v1",older_clients_stopped:true}. Require explicit confirmation all older clients are stopped. Current journal writes and maintenance share a local lock; cache uses its existing lock. Only scope-local UUIDv4 temporary files with both mtime and ctime at least 24 hours old, safe permissions and owner qualify. No intent, dispatch, retired locator, lock or cloud data is removed. Counts represent removed paths, not freed physical bytes; not secure erasure. No automatic lock breaking. Automatic retention and crash-lock recovery remain pending.
+
+Explicit cloud asset export: `cloud account.export-assets --input -` accepts {scope,consent:"export-cloud-assets-v1",limit:50}. Only on explicit user request, export complete inventory and all active historical prompt versions through the same verified account and final owner watermark. No partial bodies on failure or restart, no auto-save or generation; stdout contains private text. Bounds: 2048 versions, 1024 body pages, 8 MiB compact result. This is not a full personal-account export: excludes profile, quota ledger, retired data and other platform records.
+
+Optional metadata cache on Linux/WSL: `cloud account.scope --input -` with `{}` returns the verified scope. With explicit consent, `cache.refresh` accepts {scope,consent:"retain-cloud-inventory-v1",limit:50}, persists a complete fenced metadata-only snapshot (9 MiB file cap), never prompt bodies. `cache.read` accepts {scope,consent:"read-local-inventory-v1"}; it validates the snapshot and a fresh authenticated server watermark before returning inventory. REFRESH_REQUIRED returns no stale data: request explicit refresh instead. `cache.clear` accepts {scope,consent:"clear-local-inventory-v1"}; removes the local snapshot only. Clear rotates a durable local epoch before unlink, fencing older in-flight refreshes; lower watermarks cannot replace newer snapshots in the same epoch. Read rechecks the local snapshot after its remote fence. CACHE_SUPERSEDED contains no old inventory. Beta.16 snapshots require refresh. Short local lock contention returns CACHE_BUSY; a crash may leave a lock, requiring operator verification that all clients are stopped before manual recovery. No offline reads or background sync.
+
+Scoped metadata changes: `cloud account.changes --input -` accepts {scope,after:0,through:null,limit:50}; resume with returned scope, fixed through and next_after as after. RESET_REQUIRED requires a new full snapshot. `cloud cache.sync --input -` uses the same explicit consent/input as cache.refresh; checks one bounded event page from cached watermark, returns UNCHANGED only if no events, otherwise rebuilds a full fenced inventory (also on reset, including delete events). Never guess missing entity payloads from events.
+
+For large exports, `cloud account.export-index --input -` takes the same input as account.export-assets, returns INDEX with scope, watermark and metadata only (inventory limits still apply). `cloud account.export-part --input -` accepts {scope,consent:"export-cloud-assets-v1",watermark,asset_id,through_version,after_version:0,limit:4}. Use asset and current version from the index, retain returned next_after as next after_version; null ends that asset, not the entire account. Each part is independently fenced before and after fetching. On RESTART_REQUIRED discard the old index/parts as a current export and restart. Explicit user authorization only; stdout contains private prompt bodies. No automatic disk write. Parts are not a completed export or full personal-account export. With explicit user consent, offline `cloud account.assemble-export --input -` accepts compact JSON {consent:"assemble-retained-cloud-export-v1",index: index result,parts:[part results]}. It requires no login/network, validates inventory relationships, scope/watermark, exact per-asset version coverage, no duplicates and UTF-8 prompt byte lengths, and returns ASSEMBLED_LOCAL in index order. Limits: 32 MiB input, 24 MiB compact result, 20000 parts. This proves structural coverage only, not authenticity or current cloud freshness; same-length content tampering is not detected. No file scan or automatic write. Keep separate parts if beyond the bounded assembly limit.
+
+Crash lock recovery: offline `cloud local.recover-lock --input -` accepts {scope,kind:"journal",consent:"recover-abandoned-local-lock-v1",all_clients_stopped:true} (kind may be cache). Only after explicit user confirmation ALL clients are stopped, including older versions. Removes only an empty, owner-private lock directory unchanged for at least 24 hours with identity recheck; age is not process-liveness evidence. No recursive removal, no body/cloud access, no auto-break. Windows DPAPI CurrentUser record primitive staged with distinct entropy domain and bounded transfer; not wired into journal/cache, which still reject native Windows pending NTFS ACL/reparse/durability acceptance.
+
+Optional ledger metadata export candidate: `cloud account.ledger-export --input -` accepts {scope,consent:"export-skill-ledger-metadata-v1"}; requires advertised cloud_personal_ledger_export_supported and bound account. Same-transaction bounded usage/request metadata snapshot (4096 rows each, 900000 compact bytes). No secrets, digests, internal cached results, website profile, other stores or claim of complete personal export. Default off, no automatic save, no generation/quota debit. Refuse overflow rather than return partial results.
+
+Windows candidate immutable file backend `createWindowsRecordStore` accepts a pre-provisioned local fixed NTFS private directory only. Reparse points, wrong owner, unexpected ACEs and inherited root ACLs are refused. DPAPI plaintext binds scope, record kind and ID; exclusive temporary ciphertext, write-through + Flush(true), no-replace move and readback; identical replay is idempotent, conflicting value fails closed. No automatic ACL modification, no CLI wiring or full Windows journal/cache activation, no power-loss durability claim. Hostile same-user/admin excluded from threat boundary. Linux journal/cache reads now bound actual bytes to verified file length and reject invalid UTF-8, truncation or growth.
+
+Windows mutable cache candidate: readVersioned returns a ciphertext SHA-256 comparison token. compareAndSwap only permits cache kind (null means absent), checks identity then compares exact prior bytes under a persistent exclusive kernel file handle, writes through a temp, atomically replaces and verifies bytes. Stale tokens return updated:false; intent/dispatch remain immutable. One fixed empty lock file per pre-provisioned directory; never unlink it, kernel releases handle on exit, contention reports JOURNAL_BUSY. Native Windows and power-loss acceptance remain outstanding; no dispatch/CLI activation. An error may mean uncertain commit, never blindly replay.
+
+Initial Remix result validation in beta.28 binds the returned canonical plan to the submitted spec, source declarations, selected contributions, exact span evidence and resolutions. Do not deliver an internally rehashed but request-inconsistent result. This is protocol validation, not source-rights, semantic or media authentication.
+
+Interview result validation in beta.29 independently checks the request-bound brief, five event projections, revision/history and permitted next state. Fixed recommendations are part of the wire contract; question wording remains server-provided. No prompt authoring or model execution is shipped.
+
+Package validation in beta.30 independently binds normalized aspect ratio, ordered deliveries, reference metadata/slots, shot order/timing, selected references, unexecuted/unreviewed flags and prompt byte digests. This is not proof of semantic equivalence or visual generation.
+
+Candidate beta.31 aligns revised spec text and selected Remix field text with the existing compiler's 8000 UTF-16 code-unit cap. Source span offsets remain Unicode code points. This is not complete client/server semantic parity.

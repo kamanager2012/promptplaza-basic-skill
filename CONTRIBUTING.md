@@ -1,6 +1,6 @@
 # 参与改进
 
-欢迎报告安装问题、提供可复现的客户端缺陷，或改进文档和交互说明。此仓库是免费 Basic 的公开发行与反馈入口，维护者会将审查通过的变更回纳作者源，再导出一致的公开文件。
+欢迎报告安装问题、提供可复现的客户端缺陷，或改进文档和交互说明。此仓库是 PromptPlaza Skill 客户端的公开发行与反馈入口（保留 Basic 安装名称），维护者会将审查通过的变更回纳作者源，再导出一致的公开文件。
 
 ## 提交问题
 
@@ -26,12 +26,14 @@ python3 tools/check-repository.py
 python3 tools/check-repository.py --smoke
 ```
 
-第一条核对文件边界、链接和元数据；第二条串行运行合成客户端回归，再从九文件干净安装中执行 `help`。检查无 npm 依赖，不访问 Plaza、模型或媒体服务。Linux 下要求至少 1536MiB 可用内存，单个子命令最多 45 秒，Node heap128MiB；临时文件只在检查器自有 `.runtime/` 子目录中生成并清理。
+第一条核对文件边界、链接和元数据；第二条串行运行合成客户端回归，再从十三文件干净安装中执行 `help`。检查无 npm 依赖，不访问 Plaza、模型或媒体服务。Linux 下要求至少 1536MiB 可用内存，单个子命令最多 45 秒，Node heap128MiB；临时文件只在检查器自有 `.runtime/` 子目录中生成并清理。
 
 不要运行压力、批量采集、真实模型生成或付费测试来证明一个小改动。合成检查通过不等于线上权限、宿主行为或媒体效果通过。
 
 ## 目录与发行规则
 
-九文件安装包为 `LICENSE`、`NOTICE`、`README.md`、`SKILL.md`、`THIRD-PARTY.md`、`SKILL-MANIFEST.json`、`package.json`、`scripts/plaza-basic.mjs`、`tests/basic.test.mjs`。清单名与 npm 元数据不再只以大小写区分，避免 Windows 等文件系统覆盖。仓库文档、维护工具和 CI 独立维护，不进入安装 ZIP。
+十三文件安装包为 `LICENSE`、`NOTICE`、`README.md`、`SKILL.md`、`THIRD-PARTY.md`、`SKILL-MANIFEST.json`、`package.json`、`scripts/plaza-basic.mjs`、`scripts/session-store.mjs`、`tests/basic.test.mjs`、`tests/guest-session.test.mjs`、`scripts/cloud-client.mjs`、`tests/cloud-client.test.mjs`。清单名与 npm 元数据不再只以大小写区分，避免 Windows 等文件系统覆盖。仓库文档、维护工具和 CI 独立维护，不进入安装 ZIP。
+
+本候选容量门禁：单文件 128 KiB，安装 ZIP 的未压缩文件总量 512 KiB（当前仍包含测试），公开仓库全部白名单文件总量 2 MiB。容量调整不改变白名单、许可、摘要或私有实现隔离规则。
 
 `package.json` 保留 `private: true`，避免误发 npm。维护者发布新版本前会核对软件许可、文件清单、安装与限定回归；涉及新的宿主行为时另行验证。文档更新不会改写已经公开的版本历史，也不能将历史证据升级成当前版本的保证。
