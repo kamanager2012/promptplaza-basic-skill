@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Check the public repository and optionally smoke-test a nine-file installation.
+"""Check the public repository and optionally smoke-test a thirteen-file installation.
 
 No credentials, business requests, models, media or third-party dependencies.
 """
@@ -20,7 +20,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 INSTALL = frozenset({
     'LICENSE', 'NOTICE', 'README.md', 'SKILL.md', 'THIRD-PARTY.md',
-    'SKILL-MANIFEST.json', 'package.json', 'scripts/plaza-basic.mjs', 'tests/basic.test.mjs',
+    'SKILL-MANIFEST.json', 'package.json', 'scripts/plaza-basic.mjs', 'scripts/session-store.mjs', 'scripts/cloud-client.mjs', 'tests/basic.test.mjs', 'tests/guest-session.test.mjs', 'tests/cloud-client.test.mjs',
 })
 EXTRAS = frozenset({
     '.gitattributes', '.gitignore', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md',
@@ -30,6 +30,9 @@ EXTRAS = frozenset({
     '.github/workflows/basic-checks.yml',
 })
 REPOSITORY = INSTALL | EXTRAS
+MAX_PUBLIC_FILE_BYTES = 128 * 1024
+MAX_INSTALLATION_BYTES = 512 * 1024
+MAX_REPOSITORY_BYTES = 2 * 1024 * 1024
 PUBLIC_BASE = 'https://github.com/kamanager2012/promptplaza-basic-skill/blob/main/'
 
 
@@ -51,7 +54,7 @@ def read_payload(root: Path) -> dict[str, bytes]:
             path = Path(directory) / name
             relative = path.relative_to(root).as_posix()
             require(relative in REPOSITORY, 'UNEXPECTED_FILE: ' + relative)
-            require(path.is_file() and path.stat().st_size <= 64000, 'FILE_BUDGET')
+            require(path.is_file() and path.stat().st_size <= MAX_PUBLIC_FILE_BYTES, 'FILE_BUDGET')
             found[relative] = path.read_bytes()
     return found
 
@@ -59,7 +62,10 @@ def read_payload(root: Path) -> dict[str, bytes]:
 def check(payload: dict[str, bytes]) -> dict:
     require(set(payload) == REPOSITORY, 'REPOSITORY_FILE_SET')
     require(len({name.casefold() for name in payload}) == len(payload), 'CASE_INSENSITIVE_COLLISION')
-    require(sum(map(len, payload.values())) <= 256 * 1024, 'REPOSITORY_BYTE_BUDGET')
+    require(all(len(raw) <= MAX_PUBLIC_FILE_BYTES for raw in payload.values()), 'FILE_BUDGET')
+    require(sum(len(payload[name]) for name in INSTALL) <= MAX_INSTALLATION_BYTES,
+            'INSTALLATION_BYTE_BUDGET')
+    require(sum(map(len, payload.values())) <= MAX_REPOSITORY_BYTES, 'REPOSITORY_BYTE_BUDGET')
     for name, raw in payload.items():
         text = raw.decode('utf-8')
         require('\r' not in text and '\0' not in text, 'TEXT_FORMAT: ' + name)
@@ -82,7 +88,7 @@ def check(payload: dict[str, bytes]) -> dict:
     require(meta['version'] == npm['version'] and npm['engines']['node'] == '>=22', 'VERSION_CONTRACT')
     require(meta['status'] == 'PUBLIC_BETA' and npm['private'] is True
             and meta['license'] == npm['license'] == 'Apache-2.0', 'DISTRIBUTION_POLICY')
-    require(meta['allowed_commands'] == ['search', 'get', 'download', 'capabilities', 'creative', 'usage', 'status', 'login', 'logout']
+    require(meta['allowed_commands'] == ['search', 'get', 'download', 'capabilities', 'creative', 'usage', 'status', 'login', 'logout', 'cloud', 'review']
             and meta.get('same_features_for_all_account_tiers') is True
             and meta.get('features_mode') == 'shared_client_remote_private_core'
             and meta['proprietary_source_files_included'] is False
@@ -144,17 +150,25 @@ def smoke(root: Path, payload: dict[str, bytes]) -> dict:
             memory_guard()
             return stdout
 
-        run(['node', '--check', 'scripts/plaza-basic.mjs'])
-        output = run(['node', '--test-concurrency=1', '--test-timeout=10000', '--test', 'tests/basic.test.mjs'])
+        for name in sorted(INSTALL):
+            if name.endswith('.mjs'):
+                run(['node', '--check', name])
+        output = run(['node', '--test-concurrency=1', '--test-timeout=10000', '--test', 'tests/basic.test.mjs', 'tests/guest-session.test.mjs', 'tests/cloud-client.test.mjs'])
         print(output.decode(), end='')
         help_result = json.loads(run(['node', 'scripts/plaza-basic.mjs', 'help']))
-        require(help_result['generation_calls'] == 0 and len(help_result['commands']) == 9
+        declared = json.loads(payload['SKILL-MANIFEST.json'])['allowed_commands']
+        usage = help_result['commands']
+        require(set(line.split()[0] for line in usage) == set(declared)
+                and len(usage) == len(set(usage))
+                and all(any(line.startswith('review ' + mode + ' ') for line in usage)
+                        for mode in ('matches', 'sources')), 'INSTALLED_COMMANDS')
+        require(help_result['generation_calls'] == 0
                 and set(help_result.get('creative_operations', [])) == {
                     'compile', 'revise', 'remix', 'remix-revise',
                     'interview-new', 'interview-next', 'interview-answer',
                     'case-ideas', 'recipe-catalog', 'recipe-compile'}, 'INSTALLED_HELP')
         require(all((target / n).read_bytes() == payload[n] for n in INSTALL), 'INSTALLED_BYTES')
-        return {'clean_nine_file_installation': 'PASS', 'client_regressions': 'PASS',
+        return {'clean_thirteen_file_installation': 'PASS', 'client_regressions': 'PASS',
                 'help_native_exit': 0, 'business_requests': 0, 'model_media_calls': 0}
 
 

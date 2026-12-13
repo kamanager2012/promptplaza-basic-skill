@@ -1,7 +1,8 @@
 {
   "schema": "promptplaza-basic-package-v1",
   "name": "promptplaza-basic",
-  "version": "0.2.0-beta.4",
+  "version": "0.2.0-beta.34",
+  "search_page_guide": "page_metadata_only",
   "license": "Apache-2.0",
   "status": "PUBLIC_BETA",
   "api_origin_default": "https://www.promptplaza.cn",
@@ -14,7 +15,13 @@
     "usage",
     "status",
     "login",
-    "logout"
+    "logout",
+    "cloud",
+    "review"
+  ],
+  "local_review": [
+    "matches",
+    "sources"
   ],
   "advanced_creative_features_included": false,
   "proprietary_source_files_included": false,
@@ -30,6 +37,7 @@
   "original_source_endpoint": "/v1/cases/{case_id}/prompt",
   "original_source_integrity_check": "sha256-and-utf8-bytes",
   "search_attribution_metadata": true,
+  "optional_search_contract": "promptplaza-search-v2",
   "search_filter_additions": [
     "author",
     "duration"
@@ -75,6 +83,33 @@
     "search": 50
   },
   "member_status": "RESERVED_NOT_FOR_SALE",
-  "session_method": "interactive-terminal-existing-site-account",
+  "session_method": "existing-account-or-server-advertised-guest-candidate",
+  "guest_activation_status": "PRIVATE_CANDIDATE_NOT_ENABLED",
+  "guest_bootstrap_protocol": "persisted-proof-v1",
+  "guest_recovery_protocol": "capability-gated-v2-generations",
+  "guest_transfer_protocol": "explicit-terminal-confirmation-v1",
+  "cloud_protocol": {
+    "schema": "promptplaza-cloud-v1",
+    "endpoint": "/v1/skill/cloud",
+    "activation": "CAPABILITY_GATED_REGISTERED_ONLY_NOT_ENABLED",
+    "local_import": "EXPLICIT_STDIN_ONLY",
+    "automatic_upload": false,
+    "receipt_recovery": "USER_RETAINED_METADATA_CARD_V1",
+    "account_scope": "OPTIONAL_SERVER_VERIFIED_BEARER_SCOPE_V1",
+    "local_journal": "EXPLICIT_LINUX_PRIVATE_PERMISSIONS_V1",
+    "local_journal_retirement": "ATOMIC_BODY_REDACTION_NO_RESTAGE_V1",
+    "local_metadata_cache": "FENCED_ATOMIC_INVENTORY_V2_EPOCH",
+    "local_journal_listing": "SCOPED_BOUNDED_METADATA_PAGE_V1",
+    "local_journal_budget": "PER_SCOPE_INTENT_ADMISSION_V1",
+    "cloud_assets_export": "FENCED_EXPLICIT_READ_ONLY_V1",
+    "local_temporary_cleanup": "EXPLICIT_AGED_WRITER_LOCKED_V1",
+    "account_changes": "SCOPED_RESUMABLE_EVENT_WINDOW_V1",
+    "local_cache_sync": "EVENT_DETECTION_FENCED_REBUILD_V1",
+    "cloud_assets_export_parts": "SCOPED_WATERMARK_INDEX_PARTS_V1",
+    "cloud_assets_export_assembly": "OFFLINE_EXPLICIT_STRUCTURAL_COVERAGE_V1",
+    "local_lock_recovery": "EXPLICIT_OFFLINE_AGED_EMPTY_LOCK_V1",
+    "windows_record_protection": "DPAPI_BOUND_IMMUTABLE_AND_CACHE_CAS_NTFS_BACKEND_NOT_ACTIVATED",
+    "personal_ledger_export": "EXPLICIT_SCOPE_BOUND_METADATA_ONLY_V1_NOT_ENABLED"
+  },
   "distribution": "github-source-and-zip"
 }
